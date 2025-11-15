@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import get_settings
+from app.core.database import engine, Base
 from app.api import strategies, trades, evolution, market
 
 settings = get_settings()
@@ -10,6 +11,17 @@ app = FastAPI(
     description="Self-evolving trading strategy agent API",
     version="1.0.0"
 )
+
+
+@app.on_event("startup")
+async def startup_event():
+    """Initialize database on startup."""
+    # Import models to register them with Base
+    from app.models import db_models
+    
+    # Create all tables
+    Base.metadata.create_all(bind=engine)
+    print("✓ Database tables initialized")
 
 # CORS middleware
 app.add_middleware(

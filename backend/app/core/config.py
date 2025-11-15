@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     backend_host: str = "localhost"
 
     # Database
-    database_url: str = "postgresql://localhost/strategyevolve"
+    database_url: str = "sqlite:///./strategyevolve.db"
 
     # JWT Authentication
     secret_key: str = "your-secret-key-change-in-production-use-openssl-rand-hex-32"
