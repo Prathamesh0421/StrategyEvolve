@@ -1,29 +1,60 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from typing import List
+from sqlalchemy.orm import Session
 from app.models.strategy import Strategy, StrategyParams
+from app.models.db_models import StrategyDB
+from app.core.database import get_db
 from app.services.backtest_service import BacktestService
 from app.services.evolution_service import EvolutionService
 
 router = APIRouter()
 
-# In-memory storage for demo
-strategies_db = {}
 backtest_service = BacktestService()
 evolution_service = EvolutionService()
 
 
 @router.get("/", response_model=List[Strategy])
-async def get_strategies():
-    """Get all strategies."""
-    return list(strategies_db.values())
+async def get_strategies(db: Session = Depends(get_db)):
+    """Get all strategies from database."""
+    db_strategies = db.query(StrategyDB).all()
+    
+    # Convert DB models to Pydantic models
+    strategies = []
+    for db_strat in db_strategies:
+        strategy = Strategy(
+            id=db_strat.id,
+            name=db_strat.name,
+            description=db_strat.description,
+            params=StrategyParams(**db_strat.params),
+            metrics=db_strat.metrics,
+            generation=db_strat.generation,
+            parent_id=db_strat.parent_id,
+            created_at=db_strat.created_at,
+            is_active=db_strat.is_active
+        )
+        strategies.append(strategy)
+    
+    return strategies
 
 
 @router.get("/{strategy_id}", response_model=Strategy)
-async def get_strategy(strategy_id: str):
+async def get_strategy(strategy_id: str, db: Session = Depends(get_db)):
     """Get a specific strategy by ID."""
-    if strategy_id not in strategies_db:
+    db_strat = db.query(StrategyDB).filter(StrategyDB.id == strategy_id).first()
+    if not db_strat:
         raise HTTPException(status_code=404, detail="Strategy not found")
-    return strategies_db[strategy_id]
+    
+    return Strategy(
+        id=db_strat.id,
+        name=db_strat.name,
+        description=db_strat.description,
+        params=StrategyParams(**db_strat.params),
+        metrics=db_strat.metrics,
+        generation=db_strat.generation,
+        parent_id=db_strat.parent_id,
+        created_at=db_strat.created_at,
+        is_active=db_strat.is_active
+    )
 
 
 @router.post("/", response_model=Strategy)
@@ -63,25 +94,48 @@ async def run_backtest(strategy_id: str):
 
 
 @router.get("/active/current", response_model=Strategy)
-async def get_active_strategy():
+async def get_active_strategy(db: Session = Depends(get_db)):
     """Get the currently active strategy."""
-    active = [s for s in strategies_db.values() if s.is_active]
-    if not active:
+    db_strat = db.query(StrategyDB).filter(StrategyDB.is_active == True).first()
+    if not db_strat:
         raise HTTPException(status_code=404, detail="No active strategy found")
-    return active[0]
+    
+    return Strategy(
+        id=db_strat.id,
+        name=db_strat.name,
+        description=db_strat.description,
+        params=StrategyParams(**db_strat.params),
+        metrics=db_strat.metrics,
+        generation=db_strat.generation,
+        parent_id=db_strat.parent_id,
+        created_at=db_strat.created_at,
+        is_active=db_strat.is_active
+    )
 
 
 @router.post("/{strategy_id}/activate", response_model=Strategy)
-async def activate_strategy(strategy_id: str):
+async def activate_strategy(strategy_id: str, db: Session = Depends(get_db)):
     """Set a strategy as active and deactivate others."""
-    if strategy_id not in strategies_db:
+    db_strat = db.query(StrategyDB).filter(StrategyDB.id == strategy_id).first()
+    if not db_strat:
         raise HTTPException(status_code=404, detail="Strategy not found")
 
     # Deactivate all strategies
-    for s in strategies_db.values():
-        s.is_active = False
-
+    db.query(StrategyDB).update({"is_active": False})
+    
     # Activate target strategy
-    strategies_db[strategy_id].is_active = True
+    db_strat.is_active = True
+    db.commit()
+    db.refresh(db_strat)
 
-    return strategies_db[strategy_id]
+    return Strategy(
+        id=db_strat.id,
+        name=db_strat.name,
+        description=db_strat.description,
+        params=StrategyParams(**db_strat.params),
+        metrics=db_strat.metrics,
+        generation=db_strat.generation,
+        parent_id=db_strat.parent_id,
+        created_at=db_strat.created_at,
+        is_active=db_strat.is_active
+    )

@@ -1,29 +1,64 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from typing import List
 from datetime import datetime
+from sqlalchemy.orm import Session
 import uuid
 from app.models.trade import Trade, TradeType, TradeSource
+from app.models.db_models import TradeDB
+from app.core.database import get_db
 from app.services.fastino_service import FastinoService
 
 router = APIRouter()
 
-# In-memory storage
-trades_db = {}
 fastino_service = FastinoService()
 
 
 @router.get("/", response_model=List[Trade])
-async def get_trades():
-    """Get all trades."""
-    return sorted(trades_db.values(), key=lambda t: t.timestamp, reverse=True)
+async def get_trades(db: Session = Depends(get_db)):
+    """Get all trades from database."""
+    db_trades = db.query(TradeDB).order_by(TradeDB.timestamp.desc()).all()
+    
+    # Convert DB models to Pydantic models
+    trades = []
+    for db_trade in db_trades:
+        trade = Trade(
+            id=db_trade.id,
+            symbol=db_trade.symbol,
+            trade_type=TradeType(db_trade.trade_type),
+            quantity=db_trade.quantity,
+            price=db_trade.price,
+            timestamp=db_trade.timestamp,
+            source=TradeSource(db_trade.source),
+            strategy_id=db_trade.strategy_id,
+            user_reasoning=db_trade.user_reasoning,
+            pnl=db_trade.pnl,
+            pnl_percentage=db_trade.pnl_percentage
+        )
+        trades.append(trade)
+    
+    return trades
 
 
 @router.get("/{trade_id}", response_model=Trade)
-async def get_trade(trade_id: str):
+async def get_trade(trade_id: str, db: Session = Depends(get_db)):
     """Get a specific trade."""
-    if trade_id not in trades_db:
+    db_trade = db.query(TradeDB).filter(TradeDB.id == trade_id).first()
+    if not db_trade:
         raise HTTPException(status_code=404, detail="Trade not found")
-    return trades_db[trade_id]
+    
+    return Trade(
+        id=db_trade.id,
+        symbol=db_trade.symbol,
+        trade_type=TradeType(db_trade.trade_type),
+        quantity=db_trade.quantity,
+        price=db_trade.price,
+        timestamp=db_trade.timestamp,
+        source=TradeSource(db_trade.source),
+        strategy_id=db_trade.strategy_id,
+        user_reasoning=db_trade.user_reasoning,
+        pnl=db_trade.pnl,
+        pnl_percentage=db_trade.pnl_percentage
+    )
 
 
 @router.post("/", response_model=Trade)
@@ -85,29 +120,33 @@ async def execute_trade(
 
 
 @router.get("/user/behavior")
-async def get_user_behavior():
+async def get_user_behavior(db: Session = Depends(get_db)):
     """Get learned user trading behavior from Fastino."""
     try:
         user_edge = await fastino_service.get_user_edge()
         risk_tolerance = await fastino_service.get_risk_tolerance()
 
-        user_trades = list(trades_db.values())
-        override_trades = [t for t in user_trades if t.source == TradeSource.USER_OVERRIDE]
-        override_rate = len(override_trades) / len(user_trades) if user_trades else 0
+        db_trades = db.query(TradeDB).all()
+        override_trades = [t for t in db_trades if t.source == "user_override"]
+        override_rate = len(override_trades) / len(db_trades) if db_trades else 0
 
         return {
-            "total_trades": len(user_trades),
+            "total_trades": len(db_trades),
             "override_rate": override_rate,
             "risk_tolerance": risk_tolerance,
-            "learned_edge": user_edge
+            "learned_edge": user_edge,
+            "preferred_holding_period": 0,
+            "emotional_patterns": {}
         }
     except Exception as e:
+        db_trades = db.query(TradeDB).all()
         return {
-            "total_trades": len(trades_db),
+            "total_trades": len(db_trades),
             "override_rate": 0,
             "risk_tolerance": 0.5,
             "learned_edge": None,
-            "error": str(e)
+            "preferred_holding_period": 0,
+            "emotional_patterns": {}
         }
 
 
